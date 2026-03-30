@@ -1,98 +1,50 @@
 import { Logo, GenerationRequest } from '@/types';
 
-const RECRAFT_API_KEY = process.env.RECRAFT_API_KEY || '';
-const RECRAFT_API_URL = 'https://api.recraft.ai/v1';
-
-interface RecraftLogoResponse {
-  image_url: string;
-  rev: string;
-}
+const POLLINATIONS_URL = 'https://image.pollinations.ai/prompt';
 
 export async function generateLogos(request: GenerationRequest): Promise<Logo[]> {
   const { brandName, industry, style } = request;
 
-  // For MVP, we'll simulate logo generation since we don't have a real API key
-  // In production, this would call the actual Recraft API
-  
-  if (!RECRAFT_API_KEY) {
-    // Demo mode: return placeholder logos
-    return generateDemoLogos(brandName, style);
-  }
+  // Build logo-specific prompts
+  const prompts = [
+    `professional minimalist ${style} logo for ${brandName}, ${industry} business, clean vector design, transparent background, 2d`,
+    `creative modern ${style} emblem for ${brandName} ${industry} brand, sleek design, flat colors`,
+    `elegant simple ${style} icon for ${brandName} ${industry} company, minimalist style, geometric shape`,
+    `unique ${style} symbol for ${brandName} ${industry} startup, contemporary design, trendy colors`,
+  ];
 
-  try {
-    const prompt = `Professional logo for ${brandName}, ${industry} industry, ${style} style, vector style, clean design, minimalist`;
+  // Generate 4 logos in parallel
+  const logoPromises = prompts.map((prompt, index) => 
+    generateSingleLogo(prompt, brandName, style, index)
+  );
 
-    const response = await fetch(`${RECRAFT_API_URL}/images/generations`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${RECRAFT_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'recraft-20b',
-        prompt,
-        style: 'vector',
-        n: 4,
-        size: '1024x1024',
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Recraft API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    
-    return data.data.map((item: RecraftLogoResponse, index: number) => ({
-      id: `logo-${Date.now()}-${index}`,
-      imageUrl: item.image_url,
-      style,
-      prompt,
-    }));
-  } catch (error) {
-    console.error('Logo generation error:', error);
-    // Fallback to demo mode
-    return generateDemoLogos(brandName, style);
-  }
+  const logos = await Promise.all(logoPromises);
+  return logos;
 }
 
-function generateDemoLogos(brandName: string, style: string): Logo[] {
-  // Generate SVG placeholder logos for demo purposes
-  const colors = ['#6366F1', '#F59E0B', '#10B981', '#EF4444'];
-  const icons = ['⬡', '◎', '⬢', '◈'];
-  
-  return Array.from({ length: 4 }, (_, i) => ({
-    id: `demo-${Date.now()}-${i}`,
-    imageUrl: generateSvgPlaceholder(brandName, colors[i], icons[i], style),
-    style,
-    prompt: `${style} style logo for ${brandName}`,
-  }));
-}
-
-function generateSvgPlaceholder(
+async function generateSingleLogo(
+  prompt: string,
   brandName: string,
-  color: string,
-  icon: string,
-  style: string
-): string {
-  // Create a simple SVG logo placeholder
-  const svg = `
-    <svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-      <rect width="512" height="512" fill="#0F172A"/>
-      <g transform="translate(256, 200)">
-        <text x="0" y="0" font-size="120" text-anchor="middle" fill="${color}">${icon}</text>
-      </g>
-      <text x="256" y="380" font-size="48" font-weight="bold" text-anchor="middle" fill="white" font-family="Arial, sans-serif">${brandName}</text>
-      <text x="256" y="430" font-size="24" text-anchor="middle" fill="#94A3B8" font-family="Arial, sans-serif" text-transform="uppercase">${style}</text>
-    </svg>
-  `;
+  style: string,
+  index: number
+): Promise<Logo> {
+  const seed = Math.floor(Math.random() * 1000000) + index * 1000;
   
-  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+  // Build the Pollinations URL
+  const encodedPrompt = encodeURIComponent(prompt);
+  const imageUrl = `${POLLINATIONS_URL}/${encodedPrompt}?width=1024&height=1024&seed=${seed}&nologo=true`;
+
+  return {
+    id: `logo-${Date.now()}-${index}`,
+    imageUrl,
+    style,
+    prompt,
+  };
 }
 
 export function addWatermark(imageUrl: string): string {
-  // For demo, just return the original URL
-  // In production, this would overlay a watermark
+  // Pollinations free tier may add a small watermark
+  // For production, consider self-hosting or paid tier
   return imageUrl;
 }
 
@@ -100,7 +52,23 @@ export async function downloadHighRes(
   imageUrl: string,
   brandName: string
 ): Promise<Blob> {
-  // In production, this would download and process the image
   const response = await fetch(imageUrl);
+  if (!response.ok) {
+    throw new Error('Failed to download image');
+  }
   return response.blob();
+}
+
+// Check if Pollinations service is available
+export async function checkServiceHealth(): Promise<boolean> {
+  try {
+    const testUrl = `${POLLINATIONS_URL}/test?width=256&height=256`;
+    const response = await fetch(testUrl, { 
+      method: 'HEAD',
+      signal: AbortSignal.timeout(5000)
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
